@@ -10,7 +10,7 @@ name: forgeai-demo
 
 services:
   ollama:
-    image: ollama/ollama:0.40.4
+    image: ollama/ollama:0.40.21
     volumes:
       - ollama-models:/root/.ollama
     healthcheck:
@@ -21,7 +21,7 @@ services:
 
   # One-shot: downloads the model, then exits. Re-runs are instant once it is cached.
   ollama-pull:
-    image: ollama/ollama:0.40.4
+    image: ollama/ollama:0.40.21
     depends_on:
       ollama:
         condition: service_healthy
