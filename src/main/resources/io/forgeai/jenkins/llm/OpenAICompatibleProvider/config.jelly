@@ -16,6 +16,11 @@
     <c:select/>
   </f:entry>
 
+  <f:entry title="Request JSON Responses" field="jsonResponseFormat"
+           description="Send response_format: json_object with every analysis request, so the reply is always valid JSON. OpenAI and many compatible servers support it. Leave it off if your server rejects the request.">
+    <f:checkbox/>
+  </f:entry>
+
   <f:validateButton title="Test Connection" progress="Testing..."
                     method="testConnection"
                     with="endpoint,modelId,apiKeyCredentialId"/>

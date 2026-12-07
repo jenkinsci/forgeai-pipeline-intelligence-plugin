@@ -15,11 +15,13 @@ import jenkins.model.Jenkins;
 import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
 import okhttp3.Response;
+import okhttp3.ResponseBody;
 import org.jenkinsci.plugins.plaincredentials.StringCredentials;
 import org.kohsuke.stapler.DataBoundSetter;
 import org.kohsuke.stapler.QueryParameter;
 import org.kohsuke.stapler.verb.POST;
 
+import java.io.IOException;
 import java.io.Serializable;
 import java.util.Collections;
 import java.util.concurrent.TimeUnit;
@@ -40,6 +42,12 @@ public abstract class LLMProvider implements ExtensionPoint, Describable<LLMProv
 
     /** Longest wait between retries. */
     private static final long MAX_RETRY_WAIT_MILLIS = 60_000L;
+
+    /**
+     * Largest provider response read into memory. An analysis is a few kilobytes; the limit stops an endpoint
+     * that sends far more from exhausting the controller's heap.
+     */
+    private static final long MAX_RESPONSE_BYTES = 16L * 1024 * 1024;
 
     protected String endpoint;
     protected String modelId;
@@ -65,11 +73,27 @@ public abstract class LLMProvider implements ExtensionPoint, Describable<LLMProv
         return JenkinsOkHttpClient.newClientBuilder(BASE_CLIENT)
                 .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
                 .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
+                // The read timeout restarts with every byte, so a response that trickles in could hold a
+                // build forever. This bounds the whole call; no request that works gets near it.
+                .callTimeout(connectTimeoutSeconds + 2 * readTimeoutSeconds, TimeUnit.SECONDS)
                 // Requests carry the API key in a header, and OkHttp removes only "Authorization" when a
                 // redirect changes host. LLM APIs do not redirect, so never follow one to wherever it points.
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .build();
+    }
+
+    /**
+     * Reads the response body, refusing one larger than 16 MiB.
+     *
+     * @throws IOException when the body cannot be read or is over the limit
+     */
+    protected static String readBody(Response response) throws IOException {
+        ResponseBody body = response.peekBody(MAX_RESPONSE_BYTES + 1);
+        if (body.contentLength() > MAX_RESPONSE_BYTES) {
+            throw new IOException("the response is larger than " + (MAX_RESPONSE_BYTES >> 20) + " MiB");
+        }
+        return body.string();
     }
 
     /**

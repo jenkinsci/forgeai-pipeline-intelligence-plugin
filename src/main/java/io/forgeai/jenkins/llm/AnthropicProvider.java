@@ -3,7 +3,6 @@ package io.forgeai.jenkins.llm;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import hudson.Extension;
 import hudson.util.Secret;
 import io.forgeai.jenkins.config.ForgeAIGlobalConfiguration;
@@ -31,8 +30,6 @@ public class AnthropicProvider extends LLMProvider {
     }
 
     @Override
-    @SuppressFBWarnings(value = "RCN_REDUNDANT_NULLCHECK_OF_NONNULL_VALUE",
-            justification = "OkHttp Response.body() is @Nullable per its contract; null check is necessary")
     public String complete(String systemPrompt, String userPrompt, int maxTokens) throws LLMException {
         ForgeAIGlobalConfiguration cfg = ForgeAIGlobalConfiguration.get();
         Secret apiKey = Secret.fromString(resolveApiKey());
@@ -64,8 +61,7 @@ public class AnthropicProvider extends LLMProvider {
 
         for (int attempt = 0; attempt <= MAX_RETRIES; attempt++) {
             try (Response response = client.newCall(request).execute()) {
-                ResponseBody rb = response.body();
-                String responseBody = rb != null ? rb.string() : "";
+                String responseBody = readBody(response);
                 int code = response.code();
                 // Anthropic uses 529 for overloaded in addition to standard 5xx
                 if (code == 429 || code == 529 || (code >= 500 && code <= 599)) {

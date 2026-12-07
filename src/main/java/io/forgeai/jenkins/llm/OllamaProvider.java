@@ -2,7 +2,6 @@ package io.forgeai.jenkins.llm;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
-import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import hudson.Extension;
 import io.forgeai.jenkins.config.ForgeAIGlobalConfiguration;
 import okhttp3.*;
@@ -31,8 +30,6 @@ public class OllamaProvider extends LLMProvider {
     }
 
     @Override
-    @SuppressFBWarnings(value = "RCN_REDUNDANT_NULLCHECK_OF_NONNULL_VALUE",
-            justification = "OkHttp Response.body() is @Nullable per its contract; null check is necessary")
     public String complete(String systemPrompt, String userPrompt, int maxTokens) throws LLMException {
         ForgeAIGlobalConfiguration cfg = ForgeAIGlobalConfiguration.get();
         int timeout = cfg.getTimeoutSeconds();
@@ -50,6 +47,9 @@ public class OllamaProvider extends LLMProvider {
         body.addProperty("system", systemPrompt);
         body.addProperty("prompt", userPrompt);
         body.addProperty("stream", false);
+        // Every analyzer asks for a JSON object. Small local models often add prose or stop mid-object;
+        // this makes Ollama constrain the output to valid JSON.
+        body.addProperty("format", "json");
         body.add("options", options);
 
         Request request = new Request.Builder()
@@ -58,8 +58,7 @@ public class OllamaProvider extends LLMProvider {
                 .build();
 
         try (Response response = client.newCall(request).execute()) {
-            ResponseBody rb = response.body();
-            String responseBody = rb != null ? rb.string() : "";
+            String responseBody = readBody(response);
             if (!response.isSuccessful()) {
                 throw new LLMException("Ollama returned " + describeFailure(response, responseBody),
                         response.code(), displayName());

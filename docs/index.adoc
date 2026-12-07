@@ -101,6 +101,8 @@ ForgeAI is *provider-agnostic*. Use whatever fits your security and budget requi
 |Varies
 |===
 
+Every analyzer expects a JSON reply. Ollama is asked for JSON output on every request. For OpenAI and compatible servers, turn on *Request JSON Responses* in the provider settings to send `response_format: json_object`; it is off by default because not every compatible server accepts it.
+
 The model is whatever ID you enter in the configuration, so new models work without a plugin update.
 With a cloud provider, the code being analyzed is sent to that provider: see <<Security and Data Handling>>.
 
@@ -458,6 +460,7 @@ With a cloud provider this content leaves your network and is handled under that
 * The API key is a Jenkins *Secret Text* credential. It is read on the controller when a request is made, is never sent to an agent, and is not written to the build log or to any report.
 * LLM requests are made by the controller. Use an `https://` endpoint: the configuration form warns when an API key would be sent over plain HTTP to a host other than the controller itself.
 * Redirects from the endpoint are not followed, so a request carrying the API key is never passed on to another host. Set the endpoint to its final URL.
+* A response from the endpoint is refused when it is larger than 16 MiB, and every request has an overall time limit, so a misbehaving endpoint cannot exhaust the controller's memory or hold a build open indefinitely.
 * Only files inside the workspace are read. Symbolic links that lead outside it are skipped and listed in the build log.
 
 === Who can use it
