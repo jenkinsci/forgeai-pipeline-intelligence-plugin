@@ -119,6 +119,7 @@ final class WorkspaceInputs {
         StringBuilder current = new StringBuilder();
         Set<String> seen = new HashSet<>();
         List<String> skipped = new ArrayList<>();
+        List<String> outside = new ArrayList<>();
         int included = 0;
         for (String g : patterns) {
             String pattern = g.strip();
@@ -128,8 +129,13 @@ final class WorkspaceInputs {
                 String rel = relativePath(file);
                 if (only != null && !only.contains(rel)) continue;
                 String header = "\n=== FILE: " + rel + " ===\n";
-                // length() is in bytes: an upper bound on chars that avoids reading files that cannot fit
-                long size = header.length() + file.length();
+                long bytes = containedSize(file);
+                if (bytes == ContainedFileSizeCallable.OUTSIDE) {
+                    outside.add(rel); // a link that leaves the workspace: never read through it
+                    continue;
+                }
+                // bytes are an upper bound on chars, which avoids reading files that cannot fit
+                long size = header.length() + bytes;
                 if (size > budget) {
                     skipped.add(rel); // larger than a whole request on its own
                     continue;
@@ -150,6 +156,12 @@ final class WorkspaceInputs {
 
         log.println("[ForgeAI] Included " + included + " " + kind + " file(s) in the analysis"
                 + (chunks.size() > 1 ? ", split across " + chunks.size() + " requests per analyzer." : "."));
+        if (!outside.isEmpty()) {
+            log.println("[ForgeAI] WARNING: " + outside.size() + " " + kind + " file(s) are links that lead outside the"
+                    + " workspace and were NOT analyzed: "
+                    + String.join(", ", outside.subList(0, Math.min(10, outside.size())))
+                    + (outside.size() > 10 ? ", ..." : "") + ".");
+        }
         if (!skipped.isEmpty()) {
             log.println("[ForgeAI] WARNING: " + skipped.size() + " " + kind + " file(s) did not fit in the analysis budget ("
                     + maxChunks + " x " + budget + " characters) and were NOT analyzed: "
@@ -169,10 +181,10 @@ final class WorkspaceInputs {
     String jenkinsfile() {
         try {
             FilePath jf = new FilePath(workspace, "Jenkinsfile");
-            if (jf.exists()) return jf.readToString();
+            if (jf.exists() && containedSize(jf) != ContainedFileSizeCallable.OUTSIDE) return jf.readToString();
             // Try .jenkins/Jenkinsfile
             jf = new FilePath(workspace, ".jenkins/Jenkinsfile");
-            if (jf.exists()) return jf.readToString();
+            if (jf.exists() && containedSize(jf) != ContainedFileSizeCallable.OUTSIDE) return jf.readToString();
         } catch (IOException | InterruptedException e) {
             log.println("[ForgeAI] Could not read Jenkinsfile: " + e.getMessage());
         }
@@ -239,6 +251,14 @@ final class WorkspaceInputs {
         } catch (IOException e) {
             return null; // git not installed on the agent
         }
+    }
+
+    /**
+     * The file's size in bytes, or {@link ContainedFileSizeCallable#OUTSIDE} when it is a symbolic link (or sits
+     * behind one) that leads out of the workspace.
+     */
+    private long containedSize(FilePath file) throws IOException, InterruptedException {
+        return file.act(new ContainedFileSizeCallable(workspace.getRemote()));
     }
 
     private String relativePath(FilePath file) {
