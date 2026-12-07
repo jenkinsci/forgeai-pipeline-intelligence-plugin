@@ -56,8 +56,10 @@ pipeline {
                         // Everything the glob matches is sent to the LLM: keep files with secrets out of it
                         sourceGlob: 'src/main/java/**/*.java',
                         contextInfo: 'Spring Boot microservice using hexagonal architecture',
+                        // Quality gate: fail below a composite score of 4, and on any CRITICAL finding
                         failOnCritical: true,
-                        criticalThreshold: 4
+                        criticalThreshold: 4,
+                        failOnSeverity: 'CRITICAL'
                     )
 
                     echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"

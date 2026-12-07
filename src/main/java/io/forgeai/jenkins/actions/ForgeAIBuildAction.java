@@ -3,6 +3,7 @@ package io.forgeai.jenkins.actions;
 import hudson.model.Run;
 import io.forgeai.jenkins.reports.AnalysisResult;
 import io.forgeai.jenkins.reports.ForgeAIReportGenerator;
+import io.forgeai.jenkins.reports.QualityGate;
 import jenkins.model.RunAction2;
 
 import java.util.ArrayList;
@@ -29,13 +30,15 @@ public class ForgeAIBuildAction implements RunAction2 {
     private final String analysisScope;
     private final int filesAnalyzed;
     private final int filesSkipped;
-    private final boolean gateEnabled;
+    private final boolean gateEnabled;      // the composite score condition of the quality gate
     private final int threshold;
+    private final String failOnSeverity;    // null when off, and in builds recorded before this condition existed
+    private final int minAnalyzerScore;     // 0 when off, and in builds recorded before this condition existed
 
     private transient Run<?, ?> run;
 
     public ForgeAIBuildAction(List<AnalysisResult> results, List<String> failedAnalyzers, String analysisScope,
-                              int filesAnalyzed, int filesSkipped, boolean gateEnabled, int threshold) {
+                              int filesAnalyzed, int filesSkipped, QualityGate gate) {
         this.results = new ArrayList<>();
         for (AnalysisResult r : results) {
             this.results.add(withoutRawResponse(r));
@@ -44,8 +47,10 @@ public class ForgeAIBuildAction implements RunAction2 {
         this.analysisScope = analysisScope;
         this.filesAnalyzed = filesAnalyzed;
         this.filesSkipped = filesSkipped;
-        this.gateEnabled = gateEnabled;
-        this.threshold = threshold;
+        this.gateEnabled = gate.isScoreGate();
+        this.threshold = gate.getThreshold();
+        this.failOnSeverity = gate.getFailOnSeverity();
+        this.minAnalyzerScore = gate.getMinAnalyzerScore();
     }
 
     /** The raw LLM response can be large and nothing shows it, so the build record leaves it out. */
@@ -119,8 +124,14 @@ public class ForgeAIBuildAction implements RunAction2 {
     public String getAnalysisScope() { return analysisScope; }
     public int getFilesAnalyzed() { return filesAnalyzed; }
     public int getFilesSkipped() { return filesSkipped; }
+    /** Whether the composite score was gated, against {@link #getThreshold()}. */
     public boolean isGateEnabled() { return gateEnabled; }
     public int getThreshold() { return threshold; }
+
+    /** The quality gate this build was held to. */
+    public QualityGate getGate() {
+        return new QualityGate(gateEnabled, threshold, failOnSeverity, minAnalyzerScore);
+    }
 
     public String getScopeText() {
         String files = filesAnalyzed + " source file(s) analyzed";
@@ -130,19 +141,21 @@ public class ForgeAIBuildAction implements RunAction2 {
 
     /** PASSED, FAILED or OFF, matching what the step did with the build. */
     public String getGateStatus() {
-        if (!gateEnabled) return "OFF";
+        QualityGate gate = getGate();
+        if (!gate.isEnabled()) return "OFF";
         if (!failedAnalyzers.isEmpty()) return "FAILED";
         if (!isScored()) return "OFF";
-        return getCompositeScore() < threshold ? "FAILED" : "PASSED";
+        return gate.failures(results, failedAnalyzers).isEmpty() ? "PASSED" : "FAILED";
     }
 
     public String getGateText() {
+        QualityGate gate = getGate();
         switch (getGateStatus()) {
             case "PASSED":
-                return "Quality gate passed (threshold " + threshold + ")";
+                return "Quality gate passed (" + gate.describe() + ")";
             case "FAILED":
                 return failedAnalyzers.isEmpty()
-                        ? "Quality gate failed: score below " + threshold
+                        ? "Quality gate failed: " + String.join("; ", gate.failures(results, failedAnalyzers))
                         : "Quality gate failed: not every analyzer produced a result";
             default:
                 return "Quality gate off";

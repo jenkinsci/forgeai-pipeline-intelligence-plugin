@@ -18,6 +18,7 @@ import io.forgeai.jenkins.llm.LLMProvider;
 import io.forgeai.jenkins.reports.AnalysisResult;
 import io.forgeai.jenkins.reports.ForgeAIReportGenerator;
 import io.forgeai.jenkins.reports.ForgeAISarifGenerator;
+import io.forgeai.jenkins.reports.QualityGate;
 import org.jenkinsci.plugins.workflow.steps.*;
 import org.kohsuke.stapler.DataBoundConstructor;
 import org.kohsuke.stapler.DataBoundSetter;
@@ -59,6 +60,8 @@ public class ForgeAIStep extends Step {
     private String baseRef;
     private Boolean failOnCritical;     // null → use the global "Fail Build on Low Score" setting
     private Integer criticalThreshold;  // null → use the global "Score Threshold" setting
+    private String failOnSeverity;      // null → use the global "Fail Build on Findings" setting
+    private Integer minAnalyzerScore;   // null → use the global "Minimum Score per Analyzer" setting
 
     @DataBoundConstructor
     public ForgeAIStep() {
@@ -97,6 +100,14 @@ public class ForgeAIStep extends Step {
     public Integer getCriticalThreshold() { return criticalThreshold; }
     @DataBoundSetter public void setCriticalThreshold(Integer v) { this.criticalThreshold = v; }
 
+    public String getFailOnSeverity() { return failOnSeverity; }
+    @DataBoundSetter public void setFailOnSeverity(String v) {
+        this.failOnSeverity = v == null || v.isBlank() ? null : v.strip();
+    }
+
+    public Integer getMinAnalyzerScore() { return minAnalyzerScore; }
+    @DataBoundSetter public void setMinAnalyzerScore(Integer v) { this.minAnalyzerScore = v; }
+
     // ── Execution ─────────────────────────────────────────────────────
     private static class ForgeAIStepExecution extends SynchronousNonBlockingStepExecution<Map<String, Object>> {
         private static final long serialVersionUID = 1L;
@@ -120,6 +131,7 @@ public class ForgeAIStep extends Step {
             LLMProvider llm = cfg.getProvider();
             int maxTokens = cfg.getMaxTokens();
             String scope = normalizeScope(step.getScope());
+            QualityGate gate = resolveGate(step, cfg);
 
             log.println("╔══════════════════════════════════════════════════╗");
             log.println("║   🔥 ForgeAI Pipeline Intelligence              ║");
@@ -270,6 +282,8 @@ public class ForgeAIStep extends Step {
                     .mapToLong(r -> r.getFindings().size()).sum());
             output.put("criticalCount", results.stream()
                     .mapToLong(r -> r.countBySeverity("CRITICAL")).sum());
+            output.put("highCount", results.stream()
+                    .mapToLong(r -> r.countBySeverity("HIGH")).sum());
             output.put("failedAnalyzers", new ArrayList<>(failed));
             output.put("analysisScope", changed != null ? SCOPE_CHANGES : SCOPE_ALL);
             output.put("filesAnalyzed", sources.filesIncluded());
@@ -290,21 +304,15 @@ public class ForgeAIStep extends Step {
                         + String.join(", ", failed));
             }
 
-            Boolean stepFail = step.getFailOnCritical();
-            Integer stepThreshold = step.getCriticalThreshold();
-            boolean shouldFail = stepFail != null ? stepFail : cfg.isFailOnCritical();
-            int threshold = stepThreshold != null && stepThreshold > 0
-                    ? stepThreshold : cfg.getCriticalThreshold();
-
             // ── Keep the analysis with the build, before the gate can fail it ──
             if (!results.isEmpty() || !failed.isEmpty()) {
                 build.addOrReplaceAction(new ForgeAIBuildAction(results, new ArrayList<>(failed),
                         changed != null ? SCOPE_CHANGES : SCOPE_ALL, sources.filesIncluded(), sources.filesSkipped(),
-                        shouldFail, threshold));
+                        gate));
             }
 
-            // ── Fail build if threshold not met ──
-            if (shouldFail) {
+            // ── Quality gate ──
+            if (gate.isEnabled()) {
                 // A gate that could not evaluate everything it was asked to must not pass.
                 if (!failed.isEmpty()) {
                     throw new AbortException("[ForgeAI] BUILD FAILED — quality gate could not be evaluated; "
@@ -312,14 +320,38 @@ public class ForgeAIStep extends Step {
                 }
                 if (results.isEmpty()) {
                     log.println("[ForgeAI] No analyzers ran — quality gate skipped.");
-                } else if (composite < threshold) {
-                    throw new AbortException(
-                            "[ForgeAI] BUILD FAILED — Composite score " + String.format("%.1f", composite)
-                                    + " is below threshold " + threshold);
+                } else {
+                    List<String> reasons = gate.failures(results, failed);
+                    if (!reasons.isEmpty()) {
+                        throw new AbortException("[ForgeAI] BUILD FAILED — " + String.join("; ", reasons));
+                    }
+                    log.println("[ForgeAI] Quality gate passed: " + gate.describe() + ".");
                 }
             }
 
             return output;
+        }
+
+        /** The gate for this run: each condition comes from the step when it sets one, else from the global settings. */
+        private static QualityGate resolveGate(ForgeAIStep step, ForgeAIGlobalConfiguration cfg) throws AbortException {
+            Boolean stepFail = step.getFailOnCritical();
+            Integer stepThreshold = step.getCriticalThreshold();
+            boolean scoreGate = stepFail != null ? stepFail : cfg.isFailOnCritical();
+            int threshold = stepThreshold != null && stepThreshold > 0
+                    ? stepThreshold : cfg.getCriticalThreshold();
+
+            String severity;
+            try {
+                severity = QualityGate.parseSeverity(
+                        step.getFailOnSeverity() != null ? step.getFailOnSeverity() : cfg.getFailOnSeverity());
+            } catch (IllegalArgumentException e) {
+                throw new AbortException("[ForgeAI] Unknown failOnSeverity"
+                        + (step.getFailOnSeverity() != null ? "" : " in the global settings") + ": " + e.getMessage() + ".");
+            }
+
+            Integer stepMinimum = step.getMinAnalyzerScore();
+            int minimum = stepMinimum != null ? stepMinimum : cfg.getMinAnalyzerScore();
+            return new QualityGate(scoreGate, threshold, severity, minimum);
         }
 
         private static String normalizeScope(String scope) throws AbortException {

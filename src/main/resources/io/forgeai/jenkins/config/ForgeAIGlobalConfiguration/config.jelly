@@ -73,6 +73,22 @@
       <f:number clazz="setting-input" min="1" max="10" default="3"/>
     </f:entry>
 
+    <f:entry title="Fail Build on Findings" field="failOnSeverity"
+             description="Fail the build when any finding has this severity or worse, whatever the composite score. Pipeline steps can override this.">
+      <select name="failOnSeverity" class="jenkins-select__input">
+        <f:option value="" selected="${empty(instance.failOnSeverity)}">Off</f:option>
+        <f:option value="CRITICAL" selected="${instance.failOnSeverity == 'CRITICAL'}">CRITICAL</f:option>
+        <f:option value="HIGH" selected="${instance.failOnSeverity == 'HIGH'}">HIGH or worse</f:option>
+        <f:option value="MEDIUM" selected="${instance.failOnSeverity == 'MEDIUM'}">MEDIUM or worse</f:option>
+        <f:option value="LOW" selected="${instance.failOnSeverity == 'LOW'}">LOW or worse</f:option>
+      </select>
+    </f:entry>
+
+    <f:entry title="Minimum Score per Analyzer (0-10)" field="minAnalyzerScore"
+             description="Fail the build when any single analyzer scores below this, whatever the composite score. 0 = off. Pipeline steps can override this.">
+      <f:number clazz="setting-input" min="0" max="10" default="0"/>
+    </f:entry>
+
     <f:entry title="Custom System Prompt (Advanced)" field="customSystemPrompt"
              description="Optional: prepend custom instructions to all analyzer prompts.">
       <f:textarea/>
