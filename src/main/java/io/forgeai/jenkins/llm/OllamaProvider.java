@@ -61,10 +61,15 @@ public class OllamaProvider extends LLMProvider {
             ResponseBody rb = response.body();
             String responseBody = rb != null ? rb.string() : "";
             if (!response.isSuccessful()) {
-                throw new LLMException("Ollama returned HTTP " + response.code() + ": " + responseBody,
+                throw new LLMException("Ollama returned " + describeFailure(response, responseBody),
                         response.code(), displayName());
             }
-            return GSON.fromJson(responseBody, JsonObject.class).get("response").getAsString();
+            try {
+                return GSON.fromJson(responseBody, JsonObject.class).get("response").getAsString();
+            } catch (RuntimeException e) {
+                throw new LLMException("Ollama returned a response that is not a generate result: "
+                        + abbreviate(responseBody), response.code(), displayName());
+            }
         } catch (IOException e) {
             throw new LLMException("Cannot reach Ollama at " + ep + ": " + e.getMessage(), e, displayName());
         }

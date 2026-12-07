@@ -4,6 +4,7 @@ import hudson.FilePath;
 import hudson.model.Result;
 import io.forgeai.jenkins.actions.ForgeAIBuildAction;
 import io.forgeai.jenkins.actions.ForgeAIJobAction;
+import io.forgeai.jenkins.analyzers.BaseAnalyzer;
 import io.forgeai.jenkins.config.ForgeAIGlobalConfiguration;
 import io.forgeai.jenkins.llm.LLMException;
 import io.forgeai.jenkins.llm.LLMProvider;
@@ -18,9 +19,11 @@ import org.jvnet.hudson.test.TestExtension;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
 import java.io.File;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -119,6 +122,43 @@ class ForgeAIStepTest {
         assertTrue(prompt.contains("class Small"), "small file should be analyzed in full");
         assertFalse(prompt.contains("class Big"), "oversized file should be skipped, not truncated");
         j.assertLogContains("were NOT analyzed", b);
+    }
+
+    @Test
+    void linksThatLeadOutsideTheWorkspaceAreNotAnalyzed() throws Exception {
+        WorkflowJob p = j.createProject(WorkflowJob.class, "links");
+        FilePath ws = j.jenkins.getWorkspaceFor(p);
+        ws.child("src").mkdirs();
+        Path secret = Files.createTempFile("forgeai-outside", ".java");
+        secret.toFile().deleteOnExit();
+        Files.writeString(secret, "class OutsideSecret {}");
+        boolean linked;
+        try {
+            Files.createSymbolicLink(new File(ws.getRemote(), "src/Leak.java").toPath(), secret);
+            linked = true;
+        } catch (IOException | UnsupportedOperationException e) {
+            linked = false;
+        }
+        assumeTrue(linked, "this platform does not let the test create symbolic links");
+
+        WorkflowRun b = run(p, "forgeAI analyzers: ['code-review'], sourceGlob: 'src/**/*.java'", Result.SUCCESS);
+
+        String prompt = llm.prompts.get(0);
+        assertTrue(prompt.contains("class Small"), "files inside the workspace are still analyzed");
+        assertFalse(prompt.contains("OutsideSecret"), "a link must not be followed out of the workspace");
+        j.assertLogContains("lead outside the workspace", b);
+    }
+
+    @Test
+    void systemPromptTellsTheModelNotToObeyTheAnalyzedCode() throws Exception {
+        cfg.setCustomSystemPrompt("Our services are written in Kotlin.");
+
+        run("forgeAI analyzers: ['code-review'], sourceGlob: 'src/**/*.java'", Result.SUCCESS);
+
+        String system = llm.systemPrompts.get(0);
+        assertTrue(system.contains(BaseAnalyzer.UNTRUSTED_INPUT_GUARD), "every analyzer prompt carries the guard");
+        assertTrue(system.startsWith("Our services are written in Kotlin."), "the admin's own prompt still comes first");
+        assertTrue(system.contains("Respond ONLY with a valid JSON object"), "the analyzer's instructions are kept");
     }
 
     @Test
@@ -502,6 +542,7 @@ class ForgeAIStepTest {
         private static final long serialVersionUID = 1L;
 
         final List<String> prompts = new CopyOnWriteArrayList<>();
+        final List<String> systemPrompts = new CopyOnWriteArrayList<>();
         final AtomicInteger inFlight = new AtomicInteger();
         final AtomicInteger maxInFlight = new AtomicInteger();
         volatile String response = HIGH_SCORE;
@@ -511,6 +552,7 @@ class ForgeAIStepTest {
         @Override
         public String complete(String systemPrompt, String userPrompt, int maxTokens) throws LLMException {
             prompts.add(userPrompt);
+            systemPrompts.add(systemPrompt);
             maxInFlight.accumulateAndGet(inFlight.incrementAndGet(), Math::max);
             try {
                 if (delayMs > 0) Thread.sleep(delayMs);

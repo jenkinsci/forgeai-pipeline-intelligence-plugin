@@ -70,7 +70,7 @@ public class AnthropicProvider extends LLMProvider {
                 // Anthropic uses 529 for overloaded in addition to standard 5xx
                 if (code == 429 || code == 529 || (code >= 500 && code <= 599)) {
                     if (attempt == MAX_RETRIES) {
-                        throw new LLMException("Anthropic API returned HTTP " + code + " after " + (MAX_RETRIES + 1) + " attempts: " + responseBody, code, displayName());
+                        throw new LLMException("Anthropic API returned HTTP " + code + " after " + (MAX_RETRIES + 1) + " attempts: " + abbreviate(responseBody), code, displayName());
                     }
                     long waitMs = retryWaitMillis(response.header("Retry-After"), attempt);
                     try { Thread.sleep(waitMs); } catch (InterruptedException ie) {
@@ -80,30 +80,29 @@ public class AnthropicProvider extends LLMProvider {
                     continue;
                 }
                 if (!response.isSuccessful()) {
-                    throw new LLMException("Anthropic API returned HTTP " + code + ": " + responseBody, code, displayName());
+                    throw new LLMException("Anthropic API returned " + describeFailure(response, responseBody), code, displayName());
                 }
-                JsonObject json = GSON.fromJson(responseBody, JsonObject.class);
-                JsonArray content = json.getAsJsonArray("content");
-                StringBuilder sb = new StringBuilder();
-                for (var el : content) {
-                    JsonObject block = el.getAsJsonObject();
-                    if ("text".equals(block.get("type").getAsString())) {
-                        sb.append(block.get("text").getAsString());
+                try {
+                    JsonObject json = GSON.fromJson(responseBody, JsonObject.class);
+                    JsonArray content = json.getAsJsonArray("content");
+                    StringBuilder sb = new StringBuilder();
+                    for (var el : content) {
+                        JsonObject block = el.getAsJsonObject();
+                        if ("text".equals(block.get("type").getAsString())) {
+                            sb.append(block.get("text").getAsString());
+                        }
                     }
+                    return sb.toString();
+                } catch (RuntimeException e) {
+                    // e.g. an HTML page from a gateway or login portal answering with HTTP 200
+                    throw new LLMException("Anthropic API returned a response that is not a Messages API result: "
+                            + abbreviate(responseBody), code, displayName());
                 }
-                return sb.toString();
             } catch (IOException e) {
                 throw new LLMException("Network error: " + e.getMessage(), e, displayName());
             }
         }
         throw new LLMException("Retry exhausted without result", 0, displayName());
-    }
-
-    private static long retryWaitMillis(String retryAfterHeader, int attempt) {
-        if (retryAfterHeader != null) {
-            try { return Long.parseLong(retryAfterHeader) * 1000L; } catch (NumberFormatException ignored) {}
-        }
-        return (1L << attempt) * 1000L; // 1s, 2s
     }
 
     @Override

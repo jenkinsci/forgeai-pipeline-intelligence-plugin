@@ -12,7 +12,9 @@ import hudson.security.ACL;
 import hudson.util.ListBoxModel;
 import io.jenkins.plugins.okhttp.api.JenkinsOkHttpClient;
 import jenkins.model.Jenkins;
+import okhttp3.HttpUrl;
 import okhttp3.OkHttpClient;
+import okhttp3.Response;
 import org.jenkinsci.plugins.plaincredentials.StringCredentials;
 import org.kohsuke.stapler.DataBoundSetter;
 import org.kohsuke.stapler.QueryParameter;
@@ -32,6 +34,12 @@ public abstract class LLMProvider implements ExtensionPoint, Describable<LLMProv
 
     /** Shared base client so all providers reuse one connection pool. */
     private static final OkHttpClient BASE_CLIENT = new OkHttpClient();
+
+    /** Longest part of a provider response quoted in an error message. */
+    private static final int MAX_ERROR_BODY_CHARS = 500;
+
+    /** Longest wait between retries. */
+    private static final long MAX_RETRY_WAIT_MILLIS = 60_000L;
 
     protected String endpoint;
     protected String modelId;
@@ -57,7 +65,48 @@ public abstract class LLMProvider implements ExtensionPoint, Describable<LLMProv
         return JenkinsOkHttpClient.newClientBuilder(BASE_CLIENT)
                 .connectTimeout(connectTimeoutSeconds, TimeUnit.SECONDS)
                 .readTimeout(readTimeoutSeconds, TimeUnit.SECONDS)
+                // Requests carry the API key in a header, and OkHttp removes only "Authorization" when a
+                // redirect changes host. LLM APIs do not redirect, so never follow one to wherever it points.
+                .followRedirects(false)
+                .followSslRedirects(false)
                 .build();
+    }
+
+    /**
+     * Describes an unsuccessful response for an error message. The body is provider-controlled and the
+     * message ends up in the build log, so only its start is quoted.
+     */
+    protected static String describeFailure(Response response, String body) {
+        int code = response.code();
+        if (code >= 300 && code < 400) {
+            String location = response.header("Location");
+            return "HTTP " + code + ": the endpoint redirects" + (location != null ? " to " + location : "")
+                    + ". Redirects are not followed; set the endpoint to the final URL.";
+        }
+        return "HTTP " + code + ": " + abbreviate(body);
+    }
+
+    /** The start of a provider response, short enough to quote in the build log. */
+    protected static String abbreviate(String body) {
+        if (body == null) return "";
+        String s = body.strip();
+        return s.length() <= MAX_ERROR_BODY_CHARS ? s : s.substring(0, MAX_ERROR_BODY_CHARS) + "... [truncated]";
+    }
+
+    /**
+     * How long to wait before retrying: what the provider's {@code Retry-After} header asks for, else
+     * 1s then 2s, and never more than a minute, whatever the header says.
+     */
+    protected static long retryWaitMillis(String retryAfterHeader, int attempt) {
+        long wait = (1L << attempt) * 1000L;
+        if (retryAfterHeader != null) {
+            try {
+                wait = Long.parseLong(retryAfterHeader.strip()) * 1000L;
+            } catch (NumberFormatException ignored) {
+                // an HTTP date: keep the backoff
+            }
+        }
+        return Math.max(0L, Math.min(wait, MAX_RETRY_WAIT_MILLIS));
     }
 
     public String getEndpoint() { return endpoint; }
@@ -103,11 +152,23 @@ public abstract class LLMProvider implements ExtensionPoint, Describable<LLMProv
         }
 
         @POST
-        public hudson.util.FormValidation doCheckEndpoint(@QueryParameter String value) {
+        public hudson.util.FormValidation doCheckEndpoint(@QueryParameter String value,
+                                                          @QueryParameter String apiKeyCredentialId) {
             Jenkins.get().checkPermission(Jenkins.ADMINISTER);
             if (value == null || value.isBlank()) return hudson.util.FormValidation.error("Endpoint is required");
-            if (!value.startsWith("http")) return hudson.util.FormValidation.error("Must start with http:// or https://");
+            HttpUrl url = HttpUrl.parse(value.strip());
+            if (url == null) return hudson.util.FormValidation.error("Must be a valid http:// or https:// URL");
+            boolean sendsKey = apiKeyCredentialId != null && !apiKeyCredentialId.isBlank();
+            if (sendsKey && !url.isHttps() && !isLoopback(url.host())) {
+                return hudson.util.FormValidation.warning(
+                        "This endpoint is not HTTPS, so the API key and the analyzed source are sent unencrypted.");
+            }
             return hudson.util.FormValidation.ok();
+        }
+
+        private static boolean isLoopback(String host) {
+            return "localhost".equalsIgnoreCase(host) || host.endsWith(".localhost")
+                    || host.matches("127(\\.\\d{1,3}){3}") || "::1".equals(host);
         }
 
         @POST

@@ -122,7 +122,7 @@ public class ForgeAIStep extends Step {
             String scope = normalizeScope(step.getScope());
 
             log.println("╔══════════════════════════════════════════════════╗");
-            log.println("║   🔥 ForgeAI Pipeline Intelligence v1.0         ║");
+            log.println("║   🔥 ForgeAI Pipeline Intelligence              ║");
             log.println("║   Provider: " + padRight(llm.displayName(), 37) + "║");
             log.println("╚══════════════════════════════════════════════════╝");
 

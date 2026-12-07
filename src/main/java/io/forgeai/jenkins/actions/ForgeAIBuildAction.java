@@ -48,7 +48,7 @@ public class ForgeAIBuildAction implements RunAction2 {
         this.threshold = threshold;
     }
 
-    /** The raw LLM response can be large and is already in the HTML report, so the build record leaves it out. */
+    /** The raw LLM response can be large and nothing shows it, so the build record leaves it out. */
     private static AnalysisResult withoutRawResponse(AnalysisResult r) {
         AnalysisResult copy = new AnalysisResult(r.getAnalyzerId(), r.getAnalyzerName());
         copy.setScore(r.getScore());
