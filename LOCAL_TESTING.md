@@ -72,8 +72,8 @@ docker run -d \
 docker exec jenkins-forgeai-test cat /var/jenkins_home/secrets/initialAdminPassword
 ```
 
-In the setup wizard choose **Install suggested plugins**. ForgeAI depends on Pipeline, Credentials, Git and
-several API plugins, and does not load until they are installed. Then restart the container
+In the setup wizard choose **Install suggested plugins**. ForgeAI provides Pipeline steps and depends on the
+Credentials plugin and several API plugins; it does not load until they are installed. Then restart the container
 (`docker restart jenkins-forgeai-test`) so that ForgeAI loads.
 
 ### Option C: Install into Existing Jenkins
