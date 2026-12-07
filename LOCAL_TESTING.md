@@ -1,6 +1,9 @@
 # Local Testing Guide — ForgeAI Pipeline Intelligence
 
-This guide walks you through testing ForgeAI on your local machine before publishing.
+This guide walks you through building ForgeAI and testing it on your own machine.
+
+> **Only want to try the released plugin?** [`demo/`](demo) starts Jenkins, ForgeAI and a local model with one
+> `docker compose up`. This guide is for testing a build of your own.
 
 ---
 
@@ -24,8 +27,8 @@ For **local LLM** testing (no API key needed):
 ## Step 1: Clone and Build
 
 ```bash
-git clone https://github.com/forgeai-oss/forgeai-pipeline-intelligence.git
-cd forgeai-pipeline-intelligence
+git clone https://github.com/jenkinsci/forgeai-pipeline-intelligence-plugin.git
+cd forgeai-pipeline-intelligence-plugin
 
 # Full build with tests
 mvn clean verify
@@ -63,11 +66,15 @@ docker run -d \
   --name jenkins-forgeai-test \
   -p 8080:8080 \
   -v $(pwd)/target/forgeai-pipeline-intelligence.hpi:/var/jenkins_home/plugins/forgeai-pipeline-intelligence.hpi \
-  jenkins/jenkins:lts-jdk17
+  jenkins/jenkins:lts-jdk21
 
 # Get the initial admin password
 docker exec jenkins-forgeai-test cat /var/jenkins_home/secrets/initialAdminPassword
 ```
+
+In the setup wizard choose **Install suggested plugins**. ForgeAI depends on Pipeline, Credentials, Git and
+several API plugins, and does not load until they are installed. Then restart the container
+(`docker restart jenkins-forgeai-test`) so that ForgeAI loads.
 
 ### Option C: Install into Existing Jenkins
 
@@ -114,7 +121,7 @@ To create the credential:
 ```
 Provider:   Anthropic Claude
 Endpoint:   https://api.anthropic.com/
-Model ID:   claude-sonnet-4-20250514
+Model ID:   claude-sonnet-5-5
 API Key:    (create a Secret Text credential)
 ```
 
@@ -169,7 +176,7 @@ pipeline {
 
 4. Click **Build Now**
 5. Check the console output for ForgeAI analysis
-6. Check **Build Artifacts** for the HTML report
+6. Open **ForgeAI Analysis** on the build for the scores and findings
 
 ---
 
@@ -180,7 +187,7 @@ After the build completes:
 1. Open the **Console Output** — you should see:
    ```
    ╔══════════════════════════════════════════════════╗
-   ║   🔥 ForgeAI Pipeline Intelligence v1.0         ║
+   ║   🔥 ForgeAI Pipeline Intelligence              ║
    ║   Provider: Ollama Local (deepseek-coder:6.7b)  ║
    ╚══════════════════════════════════════════════════╝
    ```
@@ -190,7 +197,8 @@ After the build completes:
    - **SQL injection** (CRITICAL vulnerability)
    - **Dead code** (LOW code-review finding)
 
-3. Download the HTML report from build artifacts and open it in a browser.
+3. The **ForgeAI Analysis** page of the build lists the same findings. The HTML report is in the build
+   artifacts; download it to see it styled, because Jenkins blocks inline styles in archived files.
 
 ---
 
@@ -202,21 +210,18 @@ mvn test
 
 # Run a specific test class
 mvn test -Dtest=ForgeAIPluginTest
-
-# Run with coverage report
-mvn verify
-# Report at: target/site/jacoco/index.html
 ```
 
 ---
 
 ## Step 7: Integration Testing with Jenkins Test Harness
 
-The Jenkins Test Harness provides a real Jenkins instance in-memory:
+The Jenkins Test Harness starts a real Jenkins in memory. `ForgeAIStepTest`, `ProviderProxyTest` and
+`ProviderHardeningTest` use it (`@WithJenkins`) to run the pipeline step, the build page and the providers
+without calling a real LLM:
 
 ```bash
-# Run integration tests (uses JenkinsRule)
-mvn verify -Dtest=ForgeAIIntegrationTest
+mvn test -Dtest=ForgeAIStepTest
 ```
 
 ---
@@ -231,7 +236,7 @@ Run the same pipeline with different backends to compare results:
 | Ollama | `codellama:13b` | Better accuracy, slower |
 | OpenAI | `gpt-4o` | Best accuracy, requires API key |
 | OpenAI | `gpt-4o-mini` | Good balance of speed/quality |
-| Anthropic | `claude-sonnet-4-20250514` | Excellent code analysis |
+| Anthropic | `claude-sonnet-5-5` | Excellent code analysis |
 | LM Studio | Any GGUF model | Local, use OpenAI-compatible endpoint |
 
 ---
@@ -247,8 +252,18 @@ Run the same pipeline with different backends to compare results:
 - Some smaller models produce inconsistent JSON. Try a larger model.
 - Check console output for the raw response.
 
-### "Source collection truncated"
-- ForgeAI limits source to ~200KB to fit model context. Use `sourceGlob` to target specific files.
+### "file(s) did not fit in the analysis budget"
+- One LLM request holds 60,000 characters of source, and an analyzer uses up to *Max Source Chunks per Analyzer*
+  requests (default 4). Files beyond that are skipped, never cut. Narrow `sourceGlob`, use `scope: 'changes'`,
+  or raise the setting.
+
+### "file(s) are links that lead outside the workspace"
+- ForgeAI does not read through a symbolic link that points out of the workspace. Copy the file into the
+  workspace if it should be analyzed.
+
+### "the endpoint redirects"
+- ForgeAI does not follow redirects, because the request carries the API key. Set the endpoint to the URL
+  the redirect points to.
 
 ### Build timeout
 - Increase `timeoutSeconds` in global config (default: 120s)
@@ -258,13 +273,13 @@ Run the same pipeline with different backends to compare results:
 
 ## Pre-Publishing Checklist
 
-Before pushing to GitHub and submitting to the Jenkins plugin registry:
+Before opening a pull request:
 
 - [ ] `mvn clean verify` passes with zero test failures
 - [ ] Tested with at least 2 different LLM providers
-- [ ] HTML report generates correctly and opens in browser
+- [ ] The ForgeAI Analysis page and the HTML report show the results
 - [ ] Global configuration saves and loads correctly after Jenkins restart
-- [ ] Plugin works on Jenkins LTS (2.426.3+)
+- [ ] Plugin works on Jenkins LTS (2.528.3+)
 - [ ] `Test Connection` button works in admin UI
 - [ ] Pipeline Snippet Generator shows ForgeAI steps correctly
 - [ ] No hardcoded API keys or secrets in the codebase

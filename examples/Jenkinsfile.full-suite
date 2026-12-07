@@ -53,7 +53,8 @@ pipeline {
                             'pipeline-advisor',
                             'release-readiness'
                         ],
-                        sourceGlob: 'src/main/java/**/*.java,src/main/resources/**',
+                        // Everything the glob matches is sent to the LLM: keep files with secrets out of it
+                        sourceGlob: 'src/main/java/**/*.java',
                         contextInfo: 'Spring Boot microservice using hexagonal architecture',
                         failOnCritical: true,
                         criticalThreshold: 4
