@@ -44,7 +44,7 @@ public class OpenAICompatibleProvider extends LLMProvider {
         return complete(systemPrompt, userPrompt, maxTokens, jsonResponseFormat);
     }
 
-    private String complete(String systemPrompt, String userPrompt, int maxTokens, boolean json) throws LLMException {
+    private String complete(String systemPrompt, String userPrompt, int maxTokens, boolean jsonMode) throws LLMException {
         ForgeAIGlobalConfiguration cfg = ForgeAIGlobalConfiguration.get();
         Secret apiKey = Secret.fromString(resolveApiKey());
         String ep = (endpoint == null || endpoint.isBlank()) ? DEFAULT_ENDPOINT
@@ -56,7 +56,7 @@ public class OpenAICompatibleProvider extends LLMProvider {
         body.addProperty("model", modelId);
         body.addProperty("max_tokens", maxTokens);
         body.addProperty("temperature", cfg.getTemperature());
-        if (json) {
+        if (jsonMode) {
             // Guarantees syntactically valid JSON. Not every compatible server accepts it, so it is opt-in.
             JsonObject format = new JsonObject();
             format.addProperty("type", "json_object");
