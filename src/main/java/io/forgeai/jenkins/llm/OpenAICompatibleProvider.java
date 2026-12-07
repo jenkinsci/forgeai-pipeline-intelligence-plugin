@@ -3,13 +3,13 @@ package io.forgeai.jenkins.llm;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import hudson.Extension;
 import hudson.util.Secret;
 import io.forgeai.jenkins.config.ForgeAIGlobalConfiguration;
 import okhttp3.*;
 import org.jenkinsci.Symbol;
 import org.kohsuke.stapler.DataBoundConstructor;
+import org.kohsuke.stapler.DataBoundSetter;
 import org.kohsuke.stapler.QueryParameter;
 import org.kohsuke.stapler.verb.POST;
 
@@ -27,16 +27,24 @@ public class OpenAICompatibleProvider extends LLMProvider {
     private static final Gson GSON = new Gson();
     private static final int MAX_RETRIES = 2;
 
+    private boolean jsonResponseFormat;
+
     @DataBoundConstructor
     public OpenAICompatibleProvider() {
         this.endpoint = DEFAULT_ENDPOINT;
         this.modelId = "gpt-4o";
     }
 
+    /** Whether analysis requests ask for {@code response_format: json_object}. */
+    public boolean isJsonResponseFormat() { return jsonResponseFormat; }
+    @DataBoundSetter public void setJsonResponseFormat(boolean v) { this.jsonResponseFormat = v; }
+
     @Override
-    @SuppressFBWarnings(value = "RCN_REDUNDANT_NULLCHECK_OF_NONNULL_VALUE",
-            justification = "OkHttp Response.body() is @Nullable per its contract; null check is necessary")
     public String complete(String systemPrompt, String userPrompt, int maxTokens) throws LLMException {
+        return complete(systemPrompt, userPrompt, maxTokens, jsonResponseFormat);
+    }
+
+    private String complete(String systemPrompt, String userPrompt, int maxTokens, boolean json) throws LLMException {
         ForgeAIGlobalConfiguration cfg = ForgeAIGlobalConfiguration.get();
         Secret apiKey = Secret.fromString(resolveApiKey());
         String ep = (endpoint == null || endpoint.isBlank()) ? DEFAULT_ENDPOINT
@@ -48,6 +56,12 @@ public class OpenAICompatibleProvider extends LLMProvider {
         body.addProperty("model", modelId);
         body.addProperty("max_tokens", maxTokens);
         body.addProperty("temperature", cfg.getTemperature());
+        if (json) {
+            // Guarantees syntactically valid JSON. Not every compatible server accepts it, so it is opt-in.
+            JsonObject format = new JsonObject();
+            format.addProperty("type", "json_object");
+            body.add("response_format", format);
+        }
 
         JsonArray messages = new JsonArray();
         JsonObject sysMsg = new JsonObject();
@@ -73,8 +87,7 @@ public class OpenAICompatibleProvider extends LLMProvider {
         Request request = reqBuilder.build();
         for (int attempt = 0; attempt <= MAX_RETRIES; attempt++) {
             try (Response response = client.newCall(request).execute()) {
-                ResponseBody rb = response.body();
-                String responseBody = rb != null ? rb.string() : "";
+                String responseBody = readBody(response);
                 int code = response.code();
                 if (code == 429 || (code >= 500 && code <= 599)) {
                     if (attempt == MAX_RETRIES) {
@@ -109,7 +122,8 @@ public class OpenAICompatibleProvider extends LLMProvider {
     @Override
     public boolean healthCheck() {
         try {
-            complete("You are a health-check bot.", "Reply OK", 10);
+            // Never in JSON mode: OpenAI rejects it unless the prompt itself asks for JSON
+            complete("You are a health-check bot.", "Reply OK", 10, false);
             return true;
         } catch (LLMException e) {
             return false;

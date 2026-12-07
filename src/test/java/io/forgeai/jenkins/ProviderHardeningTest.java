@@ -34,6 +34,7 @@ class ProviderHardeningTest {
     private HttpServer server;
     private String base;
     private final List<String> followed = new CopyOnWriteArrayList<>();
+    private final List<String> requests = new CopyOnWriteArrayList<>();
     private JenkinsRule j;
 
     @BeforeEach
@@ -50,6 +51,12 @@ class ProviderHardeningTest {
             respond(exchange, 200, "{\"choices\":[{\"message\":{\"content\":\"followed\"}}],"
                     + "\"content\":[{\"type\":\"text\",\"text\":\"followed\"}],\"response\":\"followed\"}");
         });
+        server.createContext("/echo", exchange -> {
+            requests.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            respond(exchange, 200, "{\"choices\":[{\"message\":{\"content\":\"ok\"}}],"
+                    + "\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"response\":\"ok\"}");
+        });
+        server.createContext("/huge", exchange -> respond(exchange, 200, "x".repeat(17 * 1024 * 1024)));
         server.createContext("/verbose", exchange -> respond(exchange, 400, "x".repeat(5_000)));
         server.createContext("/html", exchange -> respond(exchange, 200, "<html><body>Sign in</body></html>"));
         server.start();
@@ -85,6 +92,41 @@ class ProviderHardeningTest {
             LLMException e = assertThrows(LLMException.class, () -> p.complete("system", "user", 10));
             assertTrue(e.getMessage().contains("returned a response that is not a"), e.getMessage());
         }
+    }
+
+    @Test
+    void ollamaIsAskedForJson() throws Exception {
+        OllamaProvider p = new OllamaProvider();
+        p.setEndpoint(base + "/echo/");
+
+        assertEquals("ok", p.complete("system", "user", 10));
+        assertTrue(requests.get(0).contains("\"format\":\"json\""), requests.get(0));
+    }
+
+    @Test
+    void openAiIsAskedForJsonOnlyWhenTurnedOn() throws Exception {
+        OpenAICompatibleProvider p = new OpenAICompatibleProvider();
+        p.setEndpoint(base + "/echo/");
+
+        assertEquals("ok", p.complete("system", "user", 10));
+        assertFalse(requests.get(0).contains("response_format"), "off by default: not every server accepts it");
+
+        p.setJsonResponseFormat(true);
+        assertEquals("ok", p.complete("system", "user", 10));
+        assertTrue(requests.get(1).contains("\"response_format\":{\"type\":\"json_object\"}"), requests.get(1));
+
+        assertTrue(p.healthCheck());
+        assertFalse(requests.get(2).contains("response_format"),
+                "the connection test does not ask for JSON, which OpenAI would reject for this prompt");
+    }
+
+    @Test
+    void aResponseOverTheSizeLimitIsRefused() {
+        OpenAICompatibleProvider p = new OpenAICompatibleProvider();
+        p.setEndpoint(base + "/huge/");
+
+        LLMException e = assertThrows(LLMException.class, () -> p.complete("system", "user", 10));
+        assertTrue(e.getMessage().contains("larger than 16 MiB"), e.getMessage());
     }
 
     @Test

@@ -250,6 +250,8 @@ Run the same pipeline with different backends to compare results:
 
 ### "LLM responded but JSON parsing failed"
 - Some smaller models produce inconsistent JSON. Try a larger model.
+- With an OpenAI-compatible server, turn on **Request JSON Responses** in the provider settings if the server
+  supports `response_format: json_object`. Ollama is always asked for JSON.
 - Check console output for the raw response.
 
 ### "file(s) did not fit in the analysis budget"
