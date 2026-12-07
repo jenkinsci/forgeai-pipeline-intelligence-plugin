@@ -109,6 +109,86 @@ class ForgeAIStepTest {
         j.assertLogContains("did not produce a usable result: code-review", b);
     }
 
+    // ── gate on findings and per-analyzer scores ──────────────────────
+
+    @Test
+    void failOnSeverityFailsTheBuildWhenAFindingIsThatSevere() throws Exception {
+        llm.response = ONE_FINDING; // score 6, one HIGH finding
+
+        WorkflowRun b = run("forgeAI analyzers: ['vulnerability'], sourceGlob: 'src/**/*.java', failOnSeverity: 'high'",
+                Result.FAILURE);
+
+        j.assertLogContains("1 finding(s) of severity HIGH or worse", b);
+        ForgeAIBuildAction a = b.getAction(ForgeAIBuildAction.class);
+        assertEquals("FAILED", a.getGateStatus());
+        assertEquals("Quality gate failed: 1 finding(s) of severity HIGH or worse", a.getGateText());
+    }
+
+    @Test
+    void failOnSeverityIgnoresLessSevereFindings() throws Exception {
+        llm.response = ONE_FINDING;
+
+        WorkflowRun b = run("forgeAI analyzers: ['vulnerability'], sourceGlob: 'src/**/*.java', failOnSeverity: 'CRITICAL'",
+                Result.SUCCESS);
+
+        j.assertLogContains("Quality gate passed: no finding of severity CRITICAL.", b);
+        assertEquals("PASSED", b.getAction(ForgeAIBuildAction.class).getGateStatus());
+    }
+
+    @Test
+    void globalFindingGateAppliesAndTheStepCanTurnItOff() throws Exception {
+        cfg.setFailOnSeverity("HIGH");
+        llm.response = ONE_FINDING;
+        String step = "forgeAI analyzers: ['vulnerability'], sourceGlob: 'src/**/*.java'";
+
+        run(step, Result.FAILURE);
+        WorkflowRun b = run(step + ", failOnSeverity: 'none'", Result.SUCCESS);
+
+        assertEquals("OFF", b.getAction(ForgeAIBuildAction.class).getGateStatus());
+    }
+
+    @Test
+    void minAnalyzerScoreCatchesOneBadResultThatTheAverageHides() throws Exception {
+        llm.response = HIGH_SCORE;        // code-review: 9
+        llm.securityResponse = LOW_SCORE; // vulnerability: 2, so the composite is 5.5
+        String step = "forgeAI analyzers: ['code-review', 'vulnerability'], sourceGlob: 'src/**/*.java', "
+                + "failOnCritical: true, criticalThreshold: 4";
+
+        run(step, Result.SUCCESS);
+        WorkflowRun b = run(step + ", minAnalyzerScore: 4", Result.FAILURE);
+
+        j.assertLogContains("vulnerability scored 2, below the per-analyzer minimum 4", b);
+    }
+
+    @Test
+    void globalMinimumAnalyzerScoreAppliesAndTheStepCanTurnItOff() throws Exception {
+        cfg.setMinAnalyzerScore(5);
+        llm.response = LOW_SCORE;
+        String step = "forgeAI analyzers: ['code-review'], sourceGlob: 'src/**/*.java'";
+
+        WorkflowRun failed = run(step, Result.FAILURE);
+        j.assertLogContains("code-review scored 2, below the per-analyzer minimum 5", failed);
+        run(step + ", minAnalyzerScore: 0", Result.SUCCESS);
+    }
+
+    @Test
+    void findingGateAloneStillFailsWhenAnAnalyzerErrors() throws Exception {
+        llm.fail = true;
+
+        WorkflowRun b = run("forgeAI analyzers: ['code-review'], sourceGlob: 'src/**/*.java', failOnSeverity: 'CRITICAL'",
+                Result.FAILURE);
+        j.assertLogContains("quality gate could not be evaluated", b);
+    }
+
+    @Test
+    void unknownFailOnSeverityFailsTheStepBeforeAnyLlmCall() throws Exception {
+        WorkflowRun b = run("forgeAI analyzers: ['code-review'], sourceGlob: 'src/**/*.java', failOnSeverity: 'urgent'",
+                Result.FAILURE);
+
+        j.assertLogContains("Unknown failOnSeverity: 'urgent' is not one of none, CRITICAL, HIGH, MEDIUM, LOW", b);
+        assertTrue(llm.prompts.isEmpty(), "a typo in the gate should not cost an analysis");
+    }
+
     @Test
     void sourceCollectionSkipsFilesBeyondBudgetInsteadOfTruncating() throws Exception {
         llm.response = HIGH_SCORE;
@@ -398,7 +478,7 @@ class ForgeAIStepTest {
         assertNotNull(a, "a failed gate should not lose the analysis");
         assertEquals("2.0", a.getCompositeScoreText());
         assertEquals("FAILED", a.getGateStatus());
-        assertEquals("Quality gate failed: score below 3", a.getGateText());
+        assertEquals("Quality gate failed: composite score 2.0 is below threshold 3", a.getGateText());
     }
 
     @Test
@@ -546,6 +626,7 @@ class ForgeAIStepTest {
         final AtomicInteger inFlight = new AtomicInteger();
         final AtomicInteger maxInFlight = new AtomicInteger();
         volatile String response = HIGH_SCORE;
+        volatile String securityResponse; // when set, what the vulnerability analyzer gets instead of response
         volatile boolean fail;
         volatile long delayMs;
 
@@ -563,6 +644,7 @@ class ForgeAIStepTest {
                 inFlight.decrementAndGet();
             }
             if (fail) throw new LLMException("simulated outage", 503, displayName());
+            if (securityResponse != null && systemPrompt.contains("ForgeAI Security Sentinel")) return securityResponse;
             return response;
         }
 

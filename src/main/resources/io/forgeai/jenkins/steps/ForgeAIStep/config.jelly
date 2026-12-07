@@ -40,4 +40,21 @@
     <f:number min="1" max="10"/>
   </f:entry>
 
+  <f:entry title="Fail on Findings" field="failOnSeverity"
+           description="Fail the build when any finding has this severity or worse, whatever the composite score.">
+    <select name="failOnSeverity" class="jenkins-select__input">
+      <f:option value="" selected="${instance == null or empty(instance.failOnSeverity)}">Use the global setting</f:option>
+      <f:option value="none" selected="${instance.failOnSeverity == 'none'}">Off</f:option>
+      <f:option value="CRITICAL" selected="${instance.failOnSeverity == 'CRITICAL'}">CRITICAL</f:option>
+      <f:option value="HIGH" selected="${instance.failOnSeverity == 'HIGH'}">HIGH or worse</f:option>
+      <f:option value="MEDIUM" selected="${instance.failOnSeverity == 'MEDIUM'}">MEDIUM or worse</f:option>
+      <f:option value="LOW" selected="${instance.failOnSeverity == 'LOW'}">LOW or worse</f:option>
+    </select>
+  </f:entry>
+
+  <f:entry title="Minimum Score per Analyzer" field="minAnalyzerScore"
+           description="Fail the build when any single analyzer scores below this (1-10). 0 turns it off. Leave empty to use the global setting.">
+    <f:number min="0" max="10"/>
+  </f:entry>
+
 </j:jelly>

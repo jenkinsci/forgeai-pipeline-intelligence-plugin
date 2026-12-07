@@ -45,6 +45,8 @@ public class ForgeAIGlobalConfiguration extends GlobalConfiguration {
     private boolean publishHtmlReport  = true;
     private boolean failOnCritical     = false;
     private int     criticalThreshold  = 3;
+    private String  failOnSeverity     = "";   // CRITICAL | HIGH | MEDIUM | LOW, or blank for off
+    private int     minAnalyzerScore   = 0;    // 0 for off
     private String  customSystemPrompt = "";
 
     public ForgeAIGlobalConfiguration() {
@@ -138,6 +140,16 @@ public class ForgeAIGlobalConfiguration extends GlobalConfiguration {
 
     public int getCriticalThreshold() { return criticalThreshold; }
     @DataBoundSetter public void setCriticalThreshold(int v) { this.criticalThreshold = v; }
+
+    /** Severity at which a finding fails the build, or blank when findings do not fail it. */
+    public String getFailOnSeverity() { return failOnSeverity == null ? "" : failOnSeverity; }
+    @DataBoundSetter public void setFailOnSeverity(String v) {
+        this.failOnSeverity = v == null ? "" : v.strip().toUpperCase(java.util.Locale.ROOT);
+    }
+
+    /** Score every analyzer must reach, or 0 when there is no per-analyzer minimum. */
+    public int getMinAnalyzerScore() { return Math.max(0, Math.min(10, minAnalyzerScore)); }
+    @DataBoundSetter public void setMinAnalyzerScore(int v) { this.minAnalyzerScore = v; }
 
     public String getCustomSystemPrompt() { return customSystemPrompt; }
     @DataBoundSetter public void setCustomSystemPrompt(String v) { this.customSystemPrompt = v; }

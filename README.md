@@ -39,7 +39,7 @@ ForgeAI is not another ChatGPT wrapper. It is a purpose-built pipeline intellige
 - **8 specialized analyzers**, each with expert-level system prompts tuned for its domain
 - **Architecture-aware analysis** that understands hexagonal, layered, CQRS, and microservice patterns
 - **One composite score** across the analyzers, and a release readiness analyzer that weighs security and architecture findings more heavily
-- **Verdicts** (SHIP IT / CAUTION / HOLD / BLOCK) and an optional quality gate that fails the build
+- **Verdicts** (SHIP IT / CAUTION / HOLD / BLOCK) and a quality gate that can fail the build on a low score, on a severe finding, or on one weak analyzer
 - **Pull request aware**: on a pull request build, only the changed files are analyzed
 - **Results inside Jenkins**: an analysis page on every build, a score trend on the job, and SARIF for Warnings NG and code scanning
 - **Zero-cloud mode** via Ollama for air-gapped and regulated environments
@@ -124,8 +124,9 @@ stage('ForgeAI Intelligence') {
                             'test-gaps', 'dependency-risk', 'release-readiness'],
                 sourceGlob: 'src/**/*.java',
                 contextInfo: 'Spring Boot microservice, hexagonal architecture',
-                failOnCritical: true,
-                criticalThreshold: 4
+                failOnCritical: true,       // fail when the composite score is below...
+                criticalThreshold: 4,       // ...this
+                failOnSeverity: 'CRITICAL'  // and whenever a finding is CRITICAL
             )
             echo "Composite Score: ${report.compositeScore}/10"
         }
@@ -181,16 +182,36 @@ See the [`examples/`](examples/) directory for complete, annotated Jenkinsfiles.
 | `contextInfo` | `String` | `""` | Project description, architecture, or constraints |
 | `scope` | `String` | `auto` | `auto`, `changes` or `all`: which files the code analyzers read (see below) |
 | `baseRef` | `String` | PR target | Branch, tag or commit to compare against when analyzing changes |
-| `failOnCritical` | `boolean` | Global setting | Fail build if composite score falls below threshold, or if an analyzer fails |
+| `failOnCritical` | `boolean` | Global setting | Fail the build when the composite score is below `criticalThreshold` |
 | `criticalThreshold` | `int` | Global setting | Minimum composite score (1–10) |
+| `failOnSeverity` | `String` | Global setting | `CRITICAL`, `HIGH`, `MEDIUM` or `LOW`: fail the build when any finding has that severity or worse. `none` turns a global setting off |
+| `minAnalyzerScore` | `int` | Global setting | Fail the build when any single analyzer scores below this (1–10). `0` turns a global setting off |
 
-**Returns** a `Map` with: `compositeScore`, `totalFindings`, `criticalCount`, `analyzerCount`, `failedAnalyzers` (IDs of analyzers that errored or returned unparseable output), `analysisScope` (`changes` or `all`), `filesAnalyzed`, `filesSkipped`, `sarifFile`, and per-analyzer scores (e.g., `code-reviewScore`, `vulnerabilityScore`).
+**Returns** a `Map` with: `compositeScore`, `totalFindings`, `criticalCount`, `highCount`, `analyzerCount`, `failedAnalyzers` (IDs of analyzers that errored or returned unparseable output), `analysisScope` (`changes` or `all`), `filesAnalyzed`, `filesSkipped`, `sarifFile`, and per-analyzer scores (e.g., `code-reviewScore`, `vulnerabilityScore`).
 
 #### How the score is calculated
 
-Each analyzer returns a score from 1 to 10. The **composite score** is the plain average of the analyzers that produced a result. It decides the verdict: **SHIP IT** at 8 or more, **CAUTION** from 6, **HOLD** from 4, **BLOCK** below 4. The quality gate compares the composite score with the threshold.
+Each analyzer returns a score from 1 to 10. The **composite score** is the plain average of the analyzers that produced a result. It decides the verdict: **SHIP IT** at 8 or more, **CAUTION** from 6, **HOLD** from 4, **BLOCK** below 4.
 
 `release-readiness` is one of those analyzers. It runs last, reads the results of the others, and is asked to count security findings three times and architecture findings twice in its own score. An analyzer whose response cannot be parsed counts as 5 and is listed in `failedAnalyzers`; an analyzer that fails outright is listed there and left out of the average.
+
+#### Quality gate
+
+The composite score is an average, so one very bad result can hide among good ones: seven analyzers at 9 and one at 2 still average above 8. The quality gate therefore has three conditions. Each works on its own, and you can combine them:
+
+| Condition | Fails the build when |
+|---|---|
+| `failOnCritical: true`, `criticalThreshold: 6` | the composite score is below 6 |
+| `failOnSeverity: 'HIGH'` | any finding is HIGH or CRITICAL |
+| `minAnalyzerScore: 4` | any single analyzer scores below 4 |
+
+```groovy
+forgeAI failOnCritical: true, criticalThreshold: 6, failOnSeverity: 'CRITICAL', minAnalyzerScore: 4
+```
+
+Each condition has a global default under **Manage Jenkins → System**, and a step parameter overrides it. The build log and the ForgeAI Analysis page name every condition that failed.
+
+When any condition is on, the build also fails if a requested analyzer errors (for example, an unreachable LLM) or returns output that cannot be parsed: a gate that could not evaluate the code does not pass.
 
 #### What gets analyzed
 
@@ -209,8 +230,6 @@ forgeAI scope: 'changes', baseRef: 'origin/main'
 Files are sent whole. One LLM request holds 60,000 characters; larger inputs are split across several requests per analyzer (up to *Max Source Chunks per Analyzer*, default 4) and the results are merged: the score is the average, the severity is the worst, and all findings are kept. Files beyond that are skipped and listed in the build log.
 
 `commit-intel` analyzes the commits and diff since the base when one is known, otherwise the last 20 commits and the HEAD diff. It is skipped when the workspace has no git history.
-
-When the quality gate is enabled, the build also fails if any requested analyzer errors (for example, an unreachable LLM) or returns output that cannot be parsed — a gate that could not evaluate the code does not pass.
 
 ### `forgeAIScan` — Single Analyzer Step
 
@@ -377,6 +396,8 @@ Please do not open a public issue. Report it through the [Jenkins security proce
 | Publish HTML Report | Generate the HTML report artifact | `true` |
 | Fail on Low Score | Fail build below the threshold (step `failOnCritical` overrides) | `false` |
 | Score Threshold | Minimum passing composite score (1–10; step `criticalThreshold` overrides) | `3` |
+| Fail Build on Findings | Fail build when any finding has this severity or worse (step `failOnSeverity` overrides) | Off |
+| Minimum Score per Analyzer | Fail build when any single analyzer scores below this (step `minAnalyzerScore` overrides) | `0` (off) |
 | Custom System Prompt | Text prepended to every LLM prompt | — |
 
 LLM requests use the proxy configured in **Manage Jenkins → System → HTTP Proxy Configuration**, including its no-proxy hosts and proxy credentials.
@@ -508,10 +529,10 @@ Done:
 - [x] Analyze only what a pull request changed; split large inputs across requests
 - [x] ForgeAI Analysis page on each build and score trend on the job page
 - [x] SARIF output for Warnings NG and GitHub code scanning
+- [x] Gate on findings — fail on a finding of a given severity, and a minimum score per analyzer
 
 Next:
 
-- [ ] Gate on findings — fail on any CRITICAL finding, and per-analyzer minimum scores
 - [ ] GitHub Checks API — post findings as pull request annotations
 - [ ] Baseline and suppressions — fail only on findings that are new
 - [ ] Structured output from providers, so a response always parses
