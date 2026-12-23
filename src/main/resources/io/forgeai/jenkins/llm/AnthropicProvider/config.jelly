@@ -7,8 +7,8 @@
   </f:entry>
 
   <f:entry title="Model ID" field="modelId"
-           description="E.g. claude-opus-4-7, claude-sonnet-4-6, claude-haiku-4-5">
-    <f:textbox default="claude-opus-4-7"/>
+           description="E.g. claude-sonnet-5-5, claude-opus-5-5, claude-haiku-5-5">
+    <f:textbox default="claude-sonnet-5-5"/>
   </f:entry>
 
   <f:entry title="API Key" field="apiKeyCredentialId"

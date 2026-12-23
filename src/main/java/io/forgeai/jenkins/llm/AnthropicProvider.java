@@ -26,7 +26,7 @@ public class AnthropicProvider extends LLMProvider {
     @DataBoundConstructor
     public AnthropicProvider() {
         this.endpoint = DEFAULT_ENDPOINT;
-        this.modelId = "claude-opus-4-7";
+        this.modelId = "claude-sonnet-5-5";
     }
 
     @Override
