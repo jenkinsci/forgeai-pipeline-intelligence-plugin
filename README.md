@@ -388,7 +388,7 @@ Please do not open a public issue. Report it through the [Jenkins security proce
 |---|---|---|
 | LLM Provider | OpenAI / Anthropic / Ollama | OpenAI |
 | Endpoint URL | API base URL | `https://api.openai.com/` |
-| Model ID | Model to use | `gpt-4o` |
+| Model ID | Model to use | `gpt-4o` (OpenAI), `claude-sonnet-5-5` (Anthropic), `codellama:13b` (Ollama) |
 | API Key Credential | Jenkins Secret Text credential ID | — |
 | Temperature | LLM creativity (0.0–1.0) | `0.2` |
 | Timeout | Request timeout in seconds | `120` |

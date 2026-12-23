@@ -153,7 +153,7 @@ Navigate to *Manage Jenkins → System → ForgeAI Pipeline Intelligence*:
 
 |Model ID
 |Model to use
-|`gpt-4o`
+|`gpt-4o` (OpenAI), `claude-sonnet-5-5` (Anthropic), `codellama:13b` (Ollama)
 
 |API Key Credential
 |Jenkins Secret Text credential ID
